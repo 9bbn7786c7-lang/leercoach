@@ -76,6 +76,7 @@ export default function Settings({ user, onBack, onAddLanguage }) {
       <p className="muted small center-text">
         Tip: zet de app op je beginscherm via het deelmenu van je browser ("Zet op beginscherm").
       </p>
+      <p className="muted small center-text">Versie {__BUILD__}</p>
     </div>
   )
 }

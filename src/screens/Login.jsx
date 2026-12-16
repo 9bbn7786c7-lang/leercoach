@@ -124,6 +124,7 @@ export default function Login() {
           </>
         )}
       </p>
+      <p className="muted small center-text">Versie {__BUILD__}</p>
     </div>
   )
 }
