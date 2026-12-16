@@ -1,0 +1,19 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Profiel: naam, taal, niveau, streak, vrienden.
+    // Iedereen die ingelogd is mag lezen (zo ziet je vriend je voortgang),
+    // alleen jij mag schrijven.
+    match /users/{uid} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null && request.auth.uid == uid;
+      allow delete: if false;
+
+      // Fouten en sessies: alleen jij, niemand anders.
+      match /{sub=**} {
+        allow read, write: if request.auth != null && request.auth.uid == uid;
+      }
+    }
+  }
+}

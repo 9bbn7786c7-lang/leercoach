@@ -1,0 +1,21 @@
+LEERCOACH ONLINE ZETTEN (± 5 minuten)
+=====================================
+
+Alles is al ingesteld: Firebase-project, login, database, AI en de app zelf.
+Je moet alleen nog deze stappen doen:
+
+1. Installeer Node.js (eenmalig)
+   - Ga naar https://nodejs.org en download de LTS-versie.
+   - Installeer met de standaardinstellingen.
+
+2. Dubbelklik op "deploy.bat" in deze map (op een Mac: "deploy.command").
+   - Er opent een browservenster: log in met het Google-account van je Firebase-project
+     en klik op "Toestaan".
+   - Daarna zet het script de app online. Dat duurt ongeveer een minuut.
+
+3. Klaar! Je app staat op:  https://leercoach-a5649.web.app
+   Open die link op je gsm en kies "Zet op beginscherm".
+   Stuur dezelfde link naar je vriend.
+
+Na stap 3: vraag Claude om nieuwe registraties af te sluiten zodra jullie
+allebei een account hebben.
