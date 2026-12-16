@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { createUser, setLanguageLevel, saveMistakes } from '../db'
-import { makePlacementTest, gradePlacementTest, QuotaError } from '../ai'
-import { LANGUAGES, LEVELS, LEVEL_INFO } from '../languages'
+import { gradePlacementTest, QuotaError } from '../ai'
+import { LANGUAGES, LEVELS, LEVEL_INFO, PLACEMENT_TEST } from '../languages'
 
 export default function Onboarding({ authUser, user, startCode, onCancel, onDone }) {
   const [step, setStep] = useState(!user ? 'name' : startCode ? 'level' : 'language')
@@ -38,20 +38,13 @@ export default function Onboarding({ authUser, user, startCode, onCancel, onDone
     if (onDone) onDone()
   }
 
-  const startTest = async () => {
+  // De vragen liggen vast klaar, dus de test start meteen. Alleen het nakijken gebeurt door de AI.
+  const startTest = () => {
     setError('')
-    setBusy(true)
-    try {
-      const t = await makePlacementTest(code)
-      setTest(t.questions)
-      setAnswers(t.questions.map(() => ''))
-      setIndex(0)
-      setStep('test')
-    } catch (e) {
-      fail(e)
-    } finally {
-      setBusy(false)
-    }
+    setTest(PLACEMENT_TEST)
+    setAnswers(PLACEMENT_TEST.map(() => ''))
+    setIndex(0)
+    setStep('test')
   }
 
   const nextQuestion = async () => {
@@ -124,7 +117,7 @@ export default function Onboarding({ authUser, user, startCode, onCancel, onDone
             <strong>Doe de instaptest (2 minuten)</strong>
             <p className="muted">6 zinnen vertalen, van makkelijk naar moeilijk. De AI bepaalt je niveau en onthoudt je fouten.</p>
             <button className="btn primary" disabled={busy} onClick={startTest}>
-              {busy ? 'Test maken…' : 'Start de test'}
+              Start de test
             </button>
           </div>
           {error && <p className="error">{error}</p>}

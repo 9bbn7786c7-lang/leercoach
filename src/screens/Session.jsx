@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { makeLesson, chatTurn, QuotaError } from '../ai'
+import { takeLesson, chatTurn, QuotaError } from '../ai'
 import { saveMistakes, finishSession } from '../db'
 import { LANGUAGES, randomTopic } from '../languages'
 import { Correction } from './Onboarding'
@@ -35,10 +35,9 @@ export default function Session({ user, onDone }) {
   const loadLesson = async () => {
     setPhase('loading')
     setError('')
-    const t = randomTopic(topic)
-    setTopic(t)
     try {
-      const l = await makeLesson(code, level, t)
+      const { topic: t, lesson: l } = await takeLesson(code, level, () => randomTopic(topic))
+      setTopic(t)
       setLesson(l)
       setMessages([{ role: 'model', text: l.question, nl: l.questionNl, corrections: [] }])
       setPhase('read')

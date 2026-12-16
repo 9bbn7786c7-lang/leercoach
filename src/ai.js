@@ -1,4 +1,4 @@
-import { getAI, getGenerativeModel, GoogleAIBackend } from 'firebase/ai'
+import { getAI, getGenerativeModel, GoogleAIBackend, ThinkingLevel } from 'firebase/ai'
 import { app } from './firebase'
 import { LANGUAGES, LEVEL_INFO, LEVEL_WORDS } from './languages'
 
@@ -45,31 +45,48 @@ function isQuota(err) {
  * Vraagt Gemini om een JSON-antwoord volgens `schema`.
  * contents = [{ role: 'user' | 'model', text }]
  */
-async function generateJSON({ system, contents, schema }) {
+// "Denken" uitzetten maakt Gemini veel sneller. Gemini 2.5 gebruikt een budget, nieuwere modellen een niveau.
+function thinkingFor(name) {
+  return /2\.5/.test(name) ? { thinkingBudget: 0 } : { thinkingLevel: ThinkingLevel.MINIMAL }
+}
+
+async function callModel(name, { system, contents, schema }, withThinkingConfig) {
+  const model = getGenerativeModel(ai(), {
+    model: name,
+    systemInstruction: system,
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseJsonSchema: schema,
+      temperature: 0.7,
+      ...(withThinkingConfig ? { thinkingConfig: thinkingFor(name) } : {}),
+    },
+  })
+  const result = await model.generateContent({
+    contents: contents.map((c) => ({ role: c.role, parts: [{ text: c.text }] })),
+  })
+  return JSON.parse(result.response.text())
+}
+
+/**
+ * Vraagt Gemini om een JSON-antwoord volgens `schema`.
+ * contents = [{ role: 'user' | 'model', text }]
+ */
+async function generateJSON(req) {
   const remembered = rememberedModel()
   const order = remembered ? [remembered, ...CANDIDATES.filter((c) => c !== remembered)] : CANDIDATES
   let lastErr
   for (const name of order) {
-    try {
-      const model = getGenerativeModel(ai(), {
-        model: name,
-        systemInstruction: system,
-        generationConfig: {
-          responseMimeType: 'application/json',
-          responseJsonSchema: schema,
-          temperature: 0.7,
-        },
-      })
-      const result = await model.generateContent({
-        contents: contents.map((c) => ({ role: c.role, parts: [{ text: c.text }] })),
-      })
-      const data = JSON.parse(result.response.text())
-      if (name !== remembered) rememberModel(name)
-      return data
-    } catch (err) {
-      if (isQuota(err)) throw new QuotaError('De gratis AI-limiet is even bereikt.')
-      lastErr = err
-      console.warn(`Model ${name} werkte niet:`, err?.message || err)
+    // Eerst snel (zonder denken); weigert het model die instelling, dan nog eens zonder.
+    for (const fast of [true, false]) {
+      try {
+        const data = await callModel(name, req, fast)
+        if (name !== remembered) rememberModel(name)
+        return data
+      } catch (err) {
+        if (isQuota(err)) throw new QuotaError('De gratis AI-limiet is even bereikt.')
+        lastErr = err
+        console.warn(`Model ${name}${fast ? ' (snel)' : ''} werkte niet:`, err?.message || err)
+      }
     }
   }
   throw lastErr || new Error('Geen AI-model beschikbaar.')
@@ -223,4 +240,58 @@ Regels:
       required: ['reply', 'replyNl', 'corrections'],
     },
   })
+}
+
+// ---------- Lessen vooraf klaarzetten ----------
+// Terwijl je op het startscherm bent, maakt de app je volgende les al. Zo start een sessie meteen.
+
+const lessonKey = (code, level) => `leercoach.nextLesson.${code}.${level}`
+const pending = {}
+
+function readCache(key) {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
+function writeCache(key, value) {
+  try {
+    if (value) localStorage.setItem(key, JSON.stringify(value))
+    else localStorage.removeItem(key)
+  } catch {
+    /* geen opslag */
+  }
+}
+
+export function prefetchLesson(code, level, topicPicker) {
+  const key = lessonKey(code, level)
+  if (readCache(key) || pending[key]) return pending[key]
+  const topic = topicPicker()
+  pending[key] = makeLesson(code, level, topic)
+    .then((lesson) => {
+      writeCache(key, { topic, lesson })
+      return { topic, lesson }
+    })
+    .catch(() => null)
+    .finally(() => {
+      delete pending[key]
+    })
+  return pending[key]
+}
+
+/** Geeft een klaargezette les (meteen) of maakt er een (wachten). Zet daarna de volgende al klaar. */
+export async function takeLesson(code, level, topicPicker) {
+  const key = lessonKey(code, level)
+  let ready = readCache(key)
+  if (!ready && pending[key]) ready = await pending[key]
+  if (ready) {
+    writeCache(key, null)
+  } else {
+    const topic = topicPicker()
+    ready = { topic, lesson: await makeLesson(code, level, topic) }
+  }
+  setTimeout(() => prefetchLesson(code, level, topicPicker), 1500)
+  return ready
 }

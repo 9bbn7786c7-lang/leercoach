@@ -47,3 +47,13 @@ export function randomTopic(exclude) {
   const pool = TOPICS.filter((t) => t !== exclude)
   return pool[Math.floor(Math.random() * pool.length)]
 }
+
+// Instaptest: Nederlandse zinnen om te vertalen, van makkelijk naar moeilijk (zelfde voor elke taal)
+export const PLACEMENT_TEST = [
+  { nl: 'Ik heb honger en ik wil water.', level: 'A1' },
+  { nl: 'Mijn broer is zestien jaar en hij speelt voetbal.', level: 'A1' },
+  { nl: 'Gisteren ben ik met mijn vrienden naar de stad gegaan.', level: 'A2' },
+  { nl: 'Als ik slecht slaap, ben ik de volgende dag moe en kan ik me niet concentreren.', level: 'B1' },
+  { nl: 'Ik denk dat sporten belangrijk is, omdat het goed is voor je lichaam én je hoofd.', level: 'B1' },
+  { nl: 'Had ik eerder geweten hoe belangrijk ademhaling is, dan had ik minder stress gehad.', level: 'B2' },
+]

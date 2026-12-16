@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { loadMistakes, pickReview, liveStreak, dayString } from '../db'
-import { LANGUAGES } from '../languages'
+import { LANGUAGES, randomTopic } from '../languages'
+import { prefetchLesson } from '../ai'
 
 export default function Home({ user, go }) {
   const code = user.currentLang
@@ -9,6 +10,10 @@ export default function Home({ user, go }) {
   const [dueCount, setDueCount] = useState(null)
   const streak = liveStreak(user)
   const doneToday = user.lastDay === dayString()
+
+  useEffect(() => {
+    prefetchLesson(code, stats.level, () => randomTopic())
+  }, [code, stats.level])
 
   useEffect(() => {
     let alive = true
