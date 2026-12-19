@@ -61,10 +61,13 @@ async function callModel(name, { system, contents, schema }, withThinkingConfig)
       ...(withThinkingConfig ? { thinkingConfig: thinkingFor(name) } : {}),
     },
   })
+  const t0 = performance.now()
   const result = await model.generateContent({
     contents: contents.map((c) => ({ role: c.role, parts: [{ text: c.text }] })),
   })
-  return JSON.parse(result.response.text())
+  const data = JSON.parse(result.response.text())
+  recordStats(name, null, performance.now() - t0)
+  return data
 }
 
 /**
@@ -207,17 +210,31 @@ Geef ook:
 /**
  * Eén beurt in het gesprek. history = [{ role: 'model' | 'user', text }]
  */
-export async function chatTurn({ code, level, lesson, history, isLast }) {
+const MARK_NL = '@@NL@@'
+const MARK_FIX = '@@FOUTEN@@'
+
+/**
+ * Eén beurt in het gesprek, met het antwoord woord per woord (onText) zodat je niet hoeft te wachten.
+ * history = [{ role: 'model' | 'user', text }]
+ */
+export async function chatTurn({ code, level, lesson, history, isLast, onText }) {
+  const L = LANGUAGES[code].name
   const system = `Je bent een warme, geduldige taalcoach. De leerling spreekt Nederlands en leert ${lang(code)} op niveau ${level} (${LEVEL_INFO[level]}).
 Jullie praten over deze tekst:
 """${lesson.text}"""
 
 Regels:
-- Praat in het ${LANGUAGES[code].name}, eenvoudig genoeg voor niveau ${level}, net iets moeilijker dan wat de leerling zelf schrijft.
+- Praat in het ${L}, eenvoudig genoeg voor niveau ${level}, net iets moeilijker dan wat de leerling zelf schrijft.
 - Reageer kort (max 3 zinnen) op wat de leerling zegt en stel dan één nieuwe vraag over de tekst of over het leven van de leerling.
-- Zet in "corrections" ELKE echte fout uit het laatste bericht van de leerling (grammatica, spelling, accenten, woordkeuze, woordvolgorde). Geen fouten = lege lijst. Verbeter geen dingen die al juist zijn.
-- Schrijft de leerling (deels) in het Nederlands, help dan door de juiste zin in ${LANGUAGES[code].name} als correction te geven.
-- "replyNl" is de Nederlandse vertaling van "reply".`
+- Verbeter ELKE echte fout uit het laatste bericht van de leerling (grammatica, spelling, accenten, woordkeuze, woordvolgorde). Verbeter niets wat al juist is.
+- Schrijft de leerling (deels) in het Nederlands, geef dan de juiste zin in het ${L} als correctie.
+
+Antwoord ALTIJD in exact dit formaat, zonder iets ervoor of erna:
+<je antwoord in het ${L}>
+${MARK_NL}
+<Nederlandse vertaling van je antwoord>
+${MARK_FIX}
+<JSON-array: [{"wrong":"foute zin of zinsdeel","correct":"verbeterde versie","explanation":"korte uitleg in het Nederlands"}], of [] als er geen fouten zijn>`
   // Gemini wil dat een gesprek met een gebruikersbericht begint.
   const contents = [{ role: 'user', text: '[Start het gesprek met een vraag over de tekst.]' }, ...history]
   if (isLast) {
@@ -227,25 +244,112 @@ Regels:
       text: `${last.text}\n\n[Coach-instructie: dit was het laatste bericht van de leerling. Verbeter het en sluit het gesprek vriendelijk af, zonder nieuwe vraag.]`,
     }
   }
-  return generateJSON({
-    system,
-    contents,
-    schema: {
-      type: 'object',
-      properties: {
-        reply: { type: 'string' },
-        replyNl: { type: 'string' },
-        corrections: correctionSchema,
-      },
-      required: ['reply', 'replyNl', 'corrections'],
+  const full = await generateStream({ system, contents }, (text) => {
+    const cut = text.indexOf(MARK_NL)
+    let visible = cut >= 0 ? text.slice(0, cut) : text
+    visible = visible.replace(/@+[A-Z]*$/, '') // half binnengekomen markering verbergen
+    onText?.(visible.trim())
+  })
+  return parseChat(full)
+}
+
+function parseChat(text) {
+  const a = text.indexOf(MARK_NL)
+  const b = text.indexOf(MARK_FIX)
+  const reply = (a >= 0 ? text.slice(0, a) : b >= 0 ? text.slice(0, b) : text).trim()
+  const replyNl = a >= 0 ? text.slice(a + MARK_NL.length, b >= 0 ? b : undefined).trim() : ''
+  let corrections = []
+  if (b >= 0) {
+    const raw = text.slice(b + MARK_FIX.length)
+    const json = raw.slice(raw.indexOf('['), raw.lastIndexOf(']') + 1)
+    try {
+      const parsed = JSON.parse(json)
+      if (Array.isArray(parsed)) corrections = parsed.filter((c) => c && c.wrong && c.correct)
+    } catch {
+      /* geen geldige correcties */
+    }
+  }
+  return { reply, replyNl, corrections }
+}
+
+async function streamModel(name, { system, contents }, fast, onText) {
+  const model = getGenerativeModel(ai(), {
+    model: name,
+    systemInstruction: system,
+    generationConfig: {
+      temperature: 0.7,
+      ...(fast ? { thinkingConfig: thinkingFor(name) } : {}),
     },
   })
+  const t0 = performance.now()
+  let first = null
+  const result = await model.generateContentStream({
+    contents: contents.map((c) => ({ role: c.role, parts: [{ text: c.text }] })),
+  })
+  let text = ''
+  for await (const chunk of result.stream) {
+    const part = chunk.text()
+    if (!part) continue
+    if (first === null) first = performance.now() - t0
+    text += part
+    onText(text)
+  }
+  recordStats(name, first, performance.now() - t0)
+  return text
+}
+
+async function generateStream(req, onText) {
+  const remembered = rememberedModel()
+  const order = remembered ? [remembered, ...CANDIDATES.filter((c) => c !== remembered)] : CANDIDATES
+  let lastErr
+  for (const name of order) {
+    for (const fast of [true, false]) {
+      let started = false
+      try {
+        const text = await streamModel(name, req, fast, (t) => {
+          started = true
+          onText(t)
+        })
+        if (name !== remembered) rememberModel(name)
+        return text
+      } catch (err) {
+        if (isQuota(err)) throw new QuotaError('De gratis AI-limiet is even bereikt.')
+        if (started) throw err
+        lastErr = err
+        console.warn(`Model ${name}${fast ? ' (snel)' : ''} werkte niet:`, err?.message || err)
+      }
+    }
+  }
+  throw lastErr || new Error('Geen AI-model beschikbaar.')
+}
+
+// ---------- Snelheid bijhouden (zichtbaar in Instellingen) ----------
+
+const STATS_KEY = 'leercoach.aiStats'
+
+function recordStats(model, firstMs, totalMs) {
+  try {
+    localStorage.setItem(
+      STATS_KEY,
+      JSON.stringify({ model, first: firstMs, total: totalMs, at: Date.now() }),
+    )
+  } catch {
+    /* geen opslag */
+  }
+}
+
+export function lastAiStats() {
+  try {
+    return JSON.parse(localStorage.getItem(STATS_KEY) || 'null')
+  } catch {
+    return null
+  }
 }
 
 // ---------- Lessen vooraf klaarzetten ----------
 // Terwijl je op het startscherm bent, maakt de app je volgende les al. Zo start een sessie meteen.
 
-const lessonKey = (code, level) => `leercoach.nextLesson.${code}.${level}`
+const lessonKey = (code, level, sig) => `leercoach.nextLesson.${code}.${level}.${sig}`
 const pending = {}
 
 function readCache(key) {
@@ -265,8 +369,8 @@ function writeCache(key, value) {
   }
 }
 
-export function prefetchLesson(code, level, topicPicker) {
-  const key = lessonKey(code, level)
+export function prefetchLesson(code, level, sig, topicPicker) {
+  const key = lessonKey(code, level, sig)
   if (readCache(key) || pending[key]) return pending[key]
   const topic = topicPicker()
   pending[key] = makeLesson(code, level, topic)
@@ -282,8 +386,8 @@ export function prefetchLesson(code, level, topicPicker) {
 }
 
 /** Geeft een klaargezette les (meteen) of maakt er een (wachten). Zet daarna de volgende al klaar. */
-export async function takeLesson(code, level, topicPicker) {
-  const key = lessonKey(code, level)
+export async function takeLesson(code, level, sig, topicPicker) {
+  const key = lessonKey(code, level, sig)
   let ready = readCache(key)
   if (!ready && pending[key]) ready = await pending[key]
   if (ready) {
@@ -292,6 +396,6 @@ export async function takeLesson(code, level, topicPicker) {
     const topic = topicPicker()
     ready = { topic, lesson: await makeLesson(code, level, topic) }
   }
-  setTimeout(() => prefetchLesson(code, level, topicPicker), 1500)
+  setTimeout(() => prefetchLesson(code, level, sig, topicPicker), 1500)
   return ready
 }

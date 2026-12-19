@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { takeLesson, chatTurn, QuotaError } from '../ai'
-import { saveMistakes, finishSession } from '../db'
+import { saveMistakes, finishSession, topicSource } from '../db'
 import { LANGUAGES, randomTopic } from '../languages'
 import { Correction } from './Onboarding'
 
 const TURNS = 4 // aantal antwoorden van de leerling per sessie
 
-export default function Session({ user, onDone }) {
+export default function Session({ user, category, onDone }) {
   const code = user.currentLang
   const level = user.langs[code].level
   const L = LANGUAGES[code]
@@ -20,6 +20,7 @@ export default function Session({ user, onDone }) {
   const [error, setError] = useState('')
   const [showNl, setShowNl] = useState({})
   const [mistakeCount, setMistakeCount] = useState(0)
+  const [streaming, setStreaming] = useState('') // antwoord dat nu binnenkomt
   const started = useRef(false)
   const bottom = useRef(null)
 
@@ -36,7 +37,10 @@ export default function Session({ user, onDone }) {
     setPhase('loading')
     setError('')
     try {
-      const { topic: t, lesson: l } = await takeLesson(code, level, () => randomTopic(topic))
+      const src = topicSource(user, category)
+      const { topic: t, lesson: l } = await takeLesson(code, level, src.sig, () =>
+        randomTopic(src.interests, src.custom, topic),
+      )
       setTopic(t)
       setLesson(l)
       setMessages([{ role: 'model', text: l.question, nl: l.questionNl, corrections: [] }])
@@ -56,7 +60,7 @@ export default function Session({ user, onDone }) {
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, busy])
+  }, [messages, busy, streaming])
 
   const send = async (e) => {
     e?.preventDefault()
@@ -75,10 +79,12 @@ export default function Session({ user, onDone }) {
         lesson,
         history: next.map((m) => ({ role: m.role, text: m.text })),
         isLast,
+        onText: setStreaming,
       })
       // Correcties horen bij het bericht van de leerling
       const withCorr = next.map((m, i) => (i === next.length - 1 ? { ...m, corrections: res.corrections } : m))
       setMessages([...withCorr, { role: 'model', text: res.reply, nl: res.replyNl }])
+      setStreaming('')
       const saved = await saveMistakes(user.id, code, res.corrections)
       setMistakeCount((c) => c + saved)
       if (isLast) {
@@ -88,6 +94,7 @@ export default function Session({ user, onDone }) {
     } catch (err) {
       // Bericht terugzetten zodat je het opnieuw kunt sturen
       setMessages(messages)
+      setStreaming('')
       setInput(text)
       setError(explain(err))
     } finally {
@@ -172,7 +179,14 @@ export default function Session({ user, onDone }) {
               )}
             </div>
           ))}
-          {busy && <div className="bubble model typing">…</div>}
+          {busy &&
+            (streaming ? (
+              <div className="bubble model">
+                <div>{streaming}</div>
+              </div>
+            ) : (
+              <div className="bubble model typing">…</div>
+            ))}
           <div ref={bottom} />
         </div>
       )}

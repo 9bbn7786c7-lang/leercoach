@@ -9,6 +9,7 @@ import Session from './screens/Session'
 import Review from './screens/Review'
 import Friends from './screens/Friends'
 import Settings from './screens/Settings'
+import Basics from './screens/Basics'
 
 export default function App() {
   const [authUser, setAuthUser] = useState(undefined)
@@ -46,9 +47,11 @@ export default function App() {
 
   switch (screen.name) {
     case 'session':
-      return <Session user={user} onDone={home} />
+      return <Session user={user} category={screen.category} onDone={home} />
     case 'review':
       return <Review user={user} onDone={home} />
+    case 'basics':
+      return <Basics user={user} onBack={home} />
     case 'friends':
       return <Friends user={user} onBack={home} />
     case 'settings':

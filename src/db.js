@@ -63,6 +63,24 @@ export async function switchLanguage(uid, code) {
   await updateDoc(userRef(uid), { currentLang: code })
 }
 
+export async function setTopics(uid, interests, customTopics) {
+  await updateDoc(userRef(uid), { interests, customTopics })
+}
+
+/** Welke onderwerpen voor een sessie: één gekozen categorie, of de mix van iemands voorkeuren. */
+export function topicSource(user, category) {
+  if (category === 'eigen') return { sig: 'eigen', interests: [], custom: user.customTopics || [] }
+  if (category) return { sig: category, interests: [category], custom: [] }
+  const interests = user.interests?.length ? user.interests : null
+  const custom = user.customTopics || []
+  return { sig: 'mix-' + [...(interests || ['standaard'])].sort().join('_') + '-' + custom.length, interests, custom }
+}
+
+export async function saveBasicsScore(user, code, unitId, score) {
+  const prev = user.basics?.[code]?.[unitId] || 0
+  if (score > prev) await updateDoc(userRef(user.id), { [`basics.${code}.${unitId}`]: score })
+}
+
 export async function updateName(uid, name) {
   await updateDoc(userRef(uid), { name })
 }
@@ -111,8 +129,10 @@ function hash(str) {
 export function normalize(s) {
   return String(s || '')
     .toLowerCase()
-    .replace(/[’`]/g, "'")
-    .replace(/[.!?¿¡,;:"«»]/g, '')
+    .replace(/[’`´]/g, "'")
+    .replace(/ß/g, 'ss')
+    .replace(/-/g, ' ')
+    .replace(/[.!?¿¡,;:"«»()]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
 }
